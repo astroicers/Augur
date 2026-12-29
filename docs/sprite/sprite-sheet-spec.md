@@ -179,6 +179,8 @@ Anger=1、Sparkle=1、Cheek=0.5。
 calm 狀態＝expr 層 `display:none`（不顯示任何格）。
 pending 只在 `emotion === 'calm' && !speaking` 時顯示。
 
+（尾巴與噴水的部位層見 §11。）
+
 **SP-1.2** base 層永遠使用 directions 圖。**任何情況下都不切換到 reactions 圖。**
 
 **SP-1.3** expr / mouth / blink 三層共用同一個 reactions 圖 URL，各自取不同格。
@@ -1478,6 +1480,52 @@ A1 那一列已於 2026-09-21 隨檔案一起退出，見 SP-9.4，不要去找�
    **【2026-09-21 寫定：用 `docs/sprite/`】** 實查 `git ls-files docs` **無 `docs/specs/`** ——
    git 不追蹤空目錄，它只存在於某一台機器的工作樹上，對任何 clone 的人都不存在。
    沒有東西需要合併。
+
+---
+
+## §11 會動的部位（尾巴、噴水）
+
+尾巴與噴水從身體切成獨立圖層，以 CSS transform 擺動。帽兜鰭不做。
+`AvatarController`、`core/`、告警來源、語音與播報紀錄都不因此改動；動作只由既有的
+`setEmotion` 與 `setReaction('pending')` 決定。
+
+**SP-11.1 素材** `src/img/sprite/parts.png`：3×3、與兩張 sheet 同尺寸。格號即由下而上的疊放順序：
+0 身體描邊、1 尾巴描邊、2 噴水描邊、3 尾巴、4 噴水、5 挖掉尾巴與噴水的身體；6–8 必須全透明。
+由 `tools/sprite-gen/whale-parts.py` 從 directions 中性格切出，不經生成模型。
+體積併入 SP-7.8：單張 ≤ 900 KB、全部（三張）≤ 1.2 MB。
+
+**SP-11.2** 各格外緣同樣保留 SP-2.1 的透明帶。
+
+**SP-11.3 靜止即原圖** 0–5 格疊起來，在 `manifest.parts.zones`（尾巴與噴水周圍的兩個矩形）以外
+必須與 directions 中性格相同（預乘 alpha 比對，容差 `parts.tolerance`，上限 8）。
+
+**SP-11.4 臉不動** 動作區不得與臉部視窗 E / B / M 重疊。表情、嘴、眨眼三層與 SP-1 完全相同。
+
+**SP-11.5** 部位圖只有一套身體、不跟視線格換格，所以有 `parts` 時 `features.gaze` 必須是 `false`。
+`manifest.parts` 與 `parts.png` 必須同時存在或同時不存在。以上由 `tools/check-sprite-sheets.mjs` 硬失敗。
+
+**SP-11.6 圖層** 部位啟用時，SP-1.1 的 base 層隱藏，原位置換成六個部位層（各取 `parts.png` 的固定格，
+同樣 `background-size: 300% 300%`），之上仍是 expr / mouth / blink。部位層只建在給了部位圖的控制器上。
+
+**SP-11.7 動作** stage 的 `data-motion`：情緒非 calm 時取情緒；calm 且 pending 時取 `warning`；否則 `calm`。
+click 不改動作。只有尾巴與噴水（含各自描邊）套 `rotate` / `scale`，支點是 `manifest.parts.origins`。
+數值在 `src/avatar/spriteParts.ts`：
+
+| 狀態 | 尾巴 | 噴水 |
+|---|---|---|
+| calm | 慢擺（5 s） | 微微起伏 |
+| warning（含 pending） | 稍快（2.2 s） | 放大起伏（最大 1.16） |
+| critical | 幾乎不動 | 大幅噴（最大 1.34） |
+| resolved | 搖尾（0.7 s） | 稍放大 |
+
+SP-1.13 禁的是用 `transform` 改 sprite 的**大小**；部位的動作是本節明定的例外。
+`prefers-reduced-motion: reduce` 時部位動畫全部停用，停在原圖姿勢。
+
+**SP-11.8 降級與關閉**
+- 部位圖不擋第一次顯示：解碼完成前畫面就是原本的靜止角色。
+- 部位圖載入失敗、幾何不合或尺寸與 directions 不同 → 維持靜止角色，回報 `degraded`（畫面有 chip），不得 `failed`。
+- `directionsImgUrl` 或 `reactionsImgUrl` 任一有值 → 部位關閉、不下載部位圖。
+- reactions 圖壞掉（只剩 base 層）時部位也不啟用。
 
 ---
 

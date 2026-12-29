@@ -35,6 +35,8 @@ left empty.
 
 Working, and the mascot has its artwork: a tired boy in a blue-whale onesie, final since
 2026-10-05. He opens his mouth while speaking, blinks, and his face changes with the alert.
+His tail and water spout move with the state (still when your system asks for reduced motion,
+and when you set a custom sprite sheet URL).
 
 Implemented and in use:
 

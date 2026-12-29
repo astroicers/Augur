@@ -50,6 +50,12 @@
  * SP-3.7 明文「reactions 圖載入失敗時，只顯示 base 層仍應是一隻閉口、calm、會追視線的正常吉祥物」，
  * master frame 畫成 calm 正是為了這條退路。整個 plugin 一律沿用 ADR-004 決策 6：
  * **壞掉時少一個功能，不是整個 plugin 炸掉** —— 本檔任何路徑都不向外拋例外。
+ *
+ * ## 會動的部位（規格 §11，只在給了 `partsUrl` 且兩張 sheet 都用內建圖時）
+ *
+ * base 與 expr 之間多六層，全部取自 `parts.png` 的固定格；尾巴與噴水的層以 CSS transform 動。
+ * 部位啟用時 base 層隱藏（身體層就是挖掉部位的底圖），臉的三層完全不變。
+ * 部位圖**不**擋第一次顯示：它載入前、失敗時，畫面就是原本的靜止角色。
  */
 import { css, keyframes } from '@emotion/css';
 
@@ -67,6 +73,7 @@ import {
   exprCell,
   mouthCell,
 } from './spriteSheet';
+import { PART_LAYERS, PART_MOTION, PART_ORIGINS, motionState, type Motion, type MovingPart } from './spriteParts';
 import { DEFAULT_DIRECTIONS_URL, DEFAULT_REACTIONS_URL } from './spriteAssets';
 
 /**
@@ -202,6 +209,8 @@ export interface SpriteControllerOptions {
   directionsUrl?: string;
   /** panel option `reactionsImgUrl`。空字串 / 未給 → 內建素材。 */
   reactionsUrl?: string;
+  /** 部位圖（§11）。未給 → 不掛部位層；任一張 sheet 是自訂 URL 時一律忽略。 */
+  partsUrl?: string;
   /** 載入結果的回報出口。降級要顯示在畫面上 —— 看不見的降級等於沒有降級。 */
   onStatus?: (status: SpriteStatus) => void;
   /** 注入點：測試用。預設 `loadSheet`。 */
@@ -229,6 +238,24 @@ const breathe = keyframes`
   to { transform: translateY(var(--augur-breath, 2%)); }
 `;
 
+/** 部位動作（§11）：每個狀態 × 部位一段 keyframes；`prefers-reduced-motion` 全部停掉、停在原圖姿勢。 */
+const partKeyframes = (m: Motion) =>
+  keyframes(m.frames.map(([at, deg, scale]) => `${at}%{transform:rotate(${deg}deg) scale(${scale})}`).join(''));
+
+const PART_CSS = [
+  ...Object.entries(PART_ORIGINS).map(
+    ([part, [x, y]]) => `& [data-part='${part}'] { transform-origin: ${x * 100}% ${y * 100}%; }`
+  ),
+  ...Object.entries(PART_MOTION).flatMap(([state, parts]) =>
+    (Object.keys(parts) as MovingPart[]).map(
+      (part) =>
+        `&[data-motion='${state}'] [data-part='${part}'] { animation: ${partKeyframes(parts[part])} ${parts[part].seconds}s ease-in-out infinite; }`
+    )
+  ),
+  // !important：上面的狀態選擇器比這一條更具體。
+  `@media (prefers-reduced-motion: reduce) { & [data-part] { animation: none !important; } }`,
+].join('\n');
+
 const STAGE_CLASS = css`
   position: relative;
   width: 100%;
@@ -241,11 +268,12 @@ const STAGE_CLASS = css`
   @media (prefers-reduced-motion: reduce) {
     animation: none;
   }
+  ${PART_CSS}
 `;
 
 /**
- * 每一層的固定樣式。尺寸只用 `inset: 0`（SP-8.17）；不得用 transform 縮放、
- * 不加 will-change（SP-1.13）；不加 transition —— 換格是直接跳（SP-1.11）；
+ * 每一層的固定樣式。尺寸只用 `inset: 0`（SP-8.17）；不得用 transform 縮放 sprite 大小
+ *（部位層的動作例外，§11），不加 will-change（SP-1.13）；不加 transition —— 換格是直接跳（SP-1.11）；
  * `image-rendering` 保持 auto，不得 pixelated（SP-1.17）。
  * background-size 另外以屬性賦值寫（見 `makeLayer`），好讓 implementation-contract 的 SP-1.5 斷言讀得到它。
  */
@@ -275,6 +303,13 @@ export class SpriteController implements AvatarController {
   // DOM
   private stage: HTMLDivElement | null = null;
   private layers: Record<LayerName, HTMLDivElement> | null = null;
+  /** 部位層（§11）；`null` = 這個實例沒有部位（沒給 `partsUrl` 或用了自訂圖）。 */
+  private partLayers: HTMLDivElement[] | null = null;
+  private readonly partsUrl: string | null;
+  /** 部位圖的載入結果；`null` = 還沒回來。 */
+  private partsResult: SheetResult | null = null;
+  private partsApplied = false;
+  private sheetWidth = 0;
   private motionQuery: MotionQuery | null = null;
 
   // 載入狀態
@@ -312,6 +347,9 @@ export class SpriteController implements AvatarController {
     // 空字串（含只有空白）→ 內建素材。不寫死路徑字串：production 檔名是 [hash][ext]（SP-8.4）。
     this.directionsUrl = (opts.directionsUrl ?? '').trim() || DEFAULT_DIRECTIONS_URL;
     this.reactionsUrl = (opts.reactionsUrl ?? '').trim() || DEFAULT_REACTIONS_URL;
+    // 自訂圖的角色長相與部位圖對不上 → 部位關閉。
+    const custom = Boolean(opts.directionsUrl?.trim() || opts.reactionsUrl?.trim());
+    this.partsUrl = custom ? null : (opts.partsUrl ?? null);
   }
 
   mount(container: HTMLElement): void {
@@ -325,8 +363,19 @@ export class SpriteController implements AvatarController {
     stage.dataset.spriteState = 'loading';
     stage.dataset.pending = 'false';
 
+    const base = this.makeLayer(stage, 'base');
+    this.partLayers =
+      this.partsUrl === null
+        ? null
+        : PART_LAYERS.map(({ name, part }) => {
+            const el = this.makeLayer(stage, name);
+            if (part) {
+              el.dataset.part = part;
+            }
+            return el;
+          });
     this.layers = {
-      base: this.makeLayer(stage, 'base'),
+      base,
       expr: this.makeLayer(stage, 'expr'),
       mouth: this.makeLayer(stage, 'mouth'),
       blink: this.makeLayer(stage, 'blink'),
@@ -422,6 +471,7 @@ export class SpriteController implements AvatarController {
     this.stage?.remove();
     this.stage = null;
     this.layers = null;
+    this.partLayers = null;
     // 放掉解碼結果的參照（見 LoadedSheet.image）。
     this.sheets.length = 0;
   }
@@ -442,7 +492,17 @@ export class SpriteController implements AvatarController {
         (error: unknown): SheetResult => ({ ok: false, error })
       );
     };
-    void Promise.all([settle(this.directionsUrl), settle(this.reactionsUrl)])
+    const sheets = Promise.all([settle(this.directionsUrl), settle(this.reactionsUrl)]);
+    // 第三個才要部位圖，而且不併進上面的 all：它慢或壞都不能擋住角色上場。
+    if (this.partsUrl !== null) {
+      void settle(this.partsUrl).then((p) => {
+        if (!this.disposed) {
+          this.partsResult = p;
+          this.applyParts();
+        }
+      });
+    }
+    void sheets
       .then(([d, r]) => {
         if (!this.disposed) {
           this.applyVerdict(judgeSheets(d, r), d, r);
@@ -484,6 +544,40 @@ export class SpriteController implements AvatarController {
     }
     this.render();
     this.emit(v.mode === 'full' ? { state: 'ready' } : { state: 'degraded', reason: v.reason });
+    this.sheetWidth = d.ok ? d.sheet.width : 0;
+    this.applyParts();
+  }
+
+  /** 部位圖為什麼不能用；能用回 `null`。 */
+  private partsProblem(p: SheetResult): string | null {
+    if (!p.ok) {
+      return errText(p.error);
+    }
+    const geometry = sheetGeometryProblem(p.sheet);
+    if (geometry) {
+      return geometry;
+    }
+    return p.sheet.width === this.sheetWidth ? null : `尺寸 ${p.sheet.width} 與 directions 的 ${this.sheetWidth} 不一致`;
+  }
+
+  /** sheet 與部位圖兩邊都回來才動作（順序不定）。reactions 壞掉時部位不啟用。 */
+  private applyParts(): void {
+    const p = this.partsResult;
+    if (!p || this.mode !== 'full' || this.partsApplied || !this.partLayers || this.partsUrl === null) {
+      return;
+    }
+    this.partsApplied = true;
+    const problem = this.partsProblem(p);
+    if (problem !== null) {
+      this.emit({ state: 'degraded', reason: `尾巴與噴水的部位圖${problem}，角色維持靜止` });
+      return;
+    }
+    if (p.ok) {
+      this.sheets.push(p.sheet);
+    }
+    const url = cssUrl(this.partsUrl);
+    this.partLayers.forEach((el) => (el.style.backgroundImage = url));
+    this.render();
   }
 
   private fail(reason: string): void {
@@ -509,7 +603,7 @@ export class SpriteController implements AvatarController {
 
   // ---- 渲染 ----
 
-  private makeLayer(stage: HTMLElement, name: LayerName): HTMLDivElement {
+  private makeLayer(stage: HTMLElement, name: string): HTMLDivElement {
     const el = document.createElement('div');
     el.setAttribute('aria-hidden', 'true');
     el.dataset.layer = name;
@@ -528,6 +622,10 @@ export class SpriteController implements AvatarController {
       return;
     }
     stage.setAttribute('aria-label', `吉祥物：${this.emotion}${this.speaking ? '，正在播報' : ''}`);
+    stage.dataset.motion = motionState(this.emotion, this.pending);
+    // 部位層：圖填好了（applyParts）才顯示，顯示時取代 base。
+    const partsOn = this.mode === 'full' && Boolean(this.partLayers?.[0]?.style.backgroundImage);
+    this.partLayers?.forEach((el, cell) => show(el, partsOn ? cell : null));
     if (this.mode === 'loading' || this.mode === 'failed') {
       show(layers.base, null);
       show(layers.expr, null);
@@ -536,7 +634,11 @@ export class SpriteController implements AvatarController {
       stage.dataset.pending = 'false';
       return;
     }
-    show(layers.base, this.clicking ? this.frozenGaze : this.gaze);
+    show(layers.base, partsOn ? null : this.clicking ? this.frozenGaze : this.gaze);
+    if (partsOn) {
+      // 隱藏中的 base 照樣跟著視線格走：部位層不換格，回到 base 時不跳。
+      layers.base.style.backgroundPosition = cellToBackgroundPosition(this.clicking ? this.frozenGaze : this.gaze);
+    }
     const full = this.mode === 'full';
     const expr = full
       ? exprCell({ clicking: this.clicking, pending: this.pending, emotion: this.emotion, speaking: this.speaking })

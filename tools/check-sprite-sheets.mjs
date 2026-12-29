@@ -48,11 +48,15 @@ import {
   ownershipMask,
   windowRect,
 } from './lib/spriteChecks.mjs';
+import { MOVING_PARTS, PART_CELLS, checkParts } from './lib/partsChecks.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SPRITE_DIR = path.join(ROOT, 'src', 'img', 'sprite');
 const MANIFEST_PATH = path.join(SPRITE_DIR, 'sprite-manifest.json');
 const SHEET_FILES = { directions: 'directions.png', reactions: 'reactions.png' };
+/** §11 會動的部位。manifest 的 `parts` 與這個檔必須同時在或同時不在（刪鍵不得關掉檢查）。 */
+const PARTS_FILE = 'parts.png';
+const filesFor = (manifest) => (manifest.parts === undefined ? SHEET_FILES : { ...SHEET_FILES, parts: PARTS_FILE });
 const OUT_DIR = path.join(ROOT, '.sprite-check');
 const SENTINEL = 'SPRITE-CHECK: NOT-DELIVERED';
 
@@ -265,8 +269,35 @@ function validateManifest(m) {
     }
   }
 
+  // --- 會動的部位（§11）---
+  if (m.parts !== undefined) {
+    if (JSON.stringify(m.parts?.cells) !== JSON.stringify(PART_CELLS)) {
+      errs.push(`parts.cells 必須是 ${JSON.stringify(PART_CELLS)}，實際是 ${JSON.stringify(m.parts?.cells)}`);
+    }
+    for (const name of MOVING_PARTS) {
+      for (const i of [0, 1]) {
+        num(`parts.origins.${name}.${i}`, { min: 0, max: 1 });
+      }
+    }
+    // 上限 8：靜止合成的容差只用來吸收合成的捨入，不是放寬改畫的旋鈕。
+    num('parts.tolerance', { min: 0, max: 8 });
+    const zones = m.parts?.zones;
+    if (!Array.isArray(zones) || zones.length === 0) {
+      errs.push('parts.zones 必須是非空陣列');
+    } else {
+      zones.forEach((z, i) => {
+        for (const k of ['x0', 'x1', 'y0', 'y1']) {
+          num(`parts.zones.${i}.${k}`, { min: 0, max: 1 });
+        }
+        if (z?.x0 >= z?.x1 || z?.y0 >= z?.y1) {
+          errs.push(`parts.zones[${i}] 的 x0/y0 必須小於 x1/y1`);
+        }
+      });
+    }
+  }
+
   // --- sha256（SP-7.15）---
-  for (const name of Object.keys(SHEET_FILES)) {
+  for (const name of Object.keys(filesFor(m))) {
     const v = (m.sha256 || {})[name];
     if (typeof v !== 'string' || !SHA256.test(v)) {
       errs.push(`sha256.${name} 必須是 64 位十六進位字串，實際是 ${JSON.stringify(v)}${String(v).includes('TBD') ? '（用 sha256sum 算出來填進去）' : ''}`);
@@ -406,7 +437,7 @@ function verifyDigests(manifest, spriteDir) {
   const findings = [];
   const buffers = {};
   const sizes = {};
-  for (const [name, file] of Object.entries(SHEET_FILES)) {
+  for (const [name, file] of Object.entries(filesFor(manifest))) {
     const p = path.join(spriteDir, file);
     let buf;
     try {
@@ -796,6 +827,9 @@ export function runCheck({ spriteDir = SPRITE_DIR, outDir = OUT_DIR, log = conso
   }
 
   const manifest = readManifest(manifestPath);
+  if (manifest.parts === undefined && fs.existsSync(path.join(spriteDir, PARTS_FILE))) {
+    throw new ToolError(`${PARTS_FILE} 存在而 manifest 沒有 parts 宣告 —— 部位圖不得未經檢查就出貨`);
+  }
   const { findings: digestFindings, buffers, sizes } = verifyDigests(manifest, spriteDir);
   if (digestFindings.length) {
     // SP-7.15：sha256 不符就不往下做像素檢查 —— 底下每一條測的都會是「不是宣告的那張圖」。
@@ -810,31 +844,36 @@ export function runCheck({ spriteDir = SPRITE_DIR, outDir = OUT_DIR, log = conso
       sheets[name] = decodePng(buf);
     } catch (err) {
       if (err instanceof PngFormatError) {
-        throw new ToolError(`${SHEET_FILES[name]}：${err.message}`);
+        throw new ToolError(`${filesFor(manifest)[name]}：${err.message}`);
       }
       throw err;
     }
   }
 
+  // 部位圖不是表情/視線表，只走 §11 自己的檢查（與 sha256、體積）。
+  const { parts, ...faces } = sheets;
   const findings = [];
-  findings.push(...checkFormatAndHygiene(sheets, manifest));
+  if (parts) {
+    findings.push(...checkParts(parts, faces.directions, manifest));
+  }
+  findings.push(...checkFormatAndHygiene(faces, manifest));
   findings.push(...checkHeadImmobility(sheets.directions, manifest));
   const gaze = checkGazeBinding(sheets.directions, manifest);
   findings.push(...gaze.findings);
-  findings.push(...checkOverlayOwnership(sheets, manifest));
+  findings.push(...checkOverlayOwnership(faces, manifest));
   findings.push(...checkAnchors(sheets.directions, manifest, gaze.centroids));
   findings.push(...checkLuminanceAndStroke(sheets.directions, manifest));
   // ROADMAP B2-9：第一版暫定圖同時違反這四條而全綠（PR #8 複審）。
   findings.push(...checkHem(sheets.directions, manifest));
   findings.push(...checkOutlineContinuity(sheets.directions, manifest));
-  findings.push(...checkEyeCoverage(sheets, manifest));
-  findings.push(...checkAlphaBleed(sheets, manifest));
-  findings.push(...checkDownsampleReadability(sheets, manifest));
+  findings.push(...checkEyeCoverage(faces, manifest));
+  findings.push(...checkAlphaBleed(faces, manifest));
+  findings.push(...checkDownsampleReadability(faces, manifest));
   findings.push(...checkFileSize(sizes, manifest));
 
   fs.mkdirSync(outDir, { recursive: true });
-  const artefacts = [...writeContactSheets(sheets, manifest, outDir)];
-  artefacts.push(...writeDiffImages(sheets, manifest, findings, outDir));
+  const artefacts = [...writeContactSheets(faces, manifest, outDir)];
+  artefacts.push(...writeDiffImages(faces, manifest, findings, outDir));
 
   const errorCount = report(findings, gaze.centroids, manifest, log);
   log(`\n產出物（SP-7.9 / SP-7.10）：\n${artefacts.map((p) => `  ${p}`).join('\n')}`);
@@ -865,4 +904,4 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   }
 }
 
-export { main, SENTINEL, MANIFEST_PATH, SHEET_FILES, SPRITE_DIR, OUT_DIR, ToolError };
+export { main, SENTINEL, MANIFEST_PATH, PARTS_FILE, SHEET_FILES, SPRITE_DIR, OUT_DIR, ToolError };

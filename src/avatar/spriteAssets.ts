@@ -5,6 +5,8 @@
 //    jest 的 CJS 轉譯卻保留它 —— 測試照樣綠。根因未查明（單獨用相同選項跑 swc，re-export 還在）。
 import directionsUrl from '../img/sprite/directions.png';
 import reactionsUrl from '../img/sprite/reactions.png';
+import partsUrl from '../img/sprite/parts.png';
 
 export const DEFAULT_DIRECTIONS_URL: string = directionsUrl;
 export const DEFAULT_REACTIONS_URL: string = reactionsUrl;
+export const DEFAULT_PARTS_URL: string = partsUrl;
