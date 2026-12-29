@@ -23,6 +23,7 @@ import { watchDashboardDom, type DashboardDom } from '../dom/dashboardPanels';
 import { downloadTextFile } from '../dom/downloadTextFile';
 import { DiagnosticAvatar } from '../avatar/DiagnosticAvatar';
 import { CLICK_REACTION_MS, SpriteController } from '../avatar/SpriteController';
+import { DEFAULT_PARTS_URL } from '../avatar/spriteAssets';
 import type { AvatarController } from '../avatar/AvatarController';
 import { CENTER_CELL, DEFAULT_GAZE, gazeCell } from '../avatar/gaze';
 import { createFlapDriver, type FlapDriver } from '../avatar/flap';
@@ -277,6 +278,8 @@ export const MascotPanel: React.FC<Props> = ({ data, options, id, width, height 
       ? new SpriteController({
           directionsUrl: directionsImgUrl,
           reactionsUrl: reactionsImgUrl,
+          // 尾巴與噴水（規格 §11）。上面任一 URL 是自訂的時候控制器自己會關掉。
+          partsUrl: DEFAULT_PARTS_URL,
           // 降級要顯示在畫面上（ADR-004 決策 6）。failed → useSprite 轉 false → 這個 effect 重跑、
           // 改掛 DiagnosticAvatar；degraded → sprite 留著（只剩視線層），只多一個 chip。
           onStatus: (st) =>

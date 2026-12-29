@@ -43,7 +43,8 @@ P5 已完成。角色是「藍鯨布偶裝的疲憊男孩」（2026-10-05 定稿
 > 先校準，再當門檻用（`docs/ROADMAP.md`〈未完成項目〉B2-4、B2-6）。
 
 avatar 預設是 `SpriteController`：四層 `<div>` 疊在方形 stage 上，底層是視線格，
-上面三層是表情、嘴型與眨眼。stage 邊長不到 128px、或 directions 圖載入失敗或幾何不合時，
+上面三層是表情、嘴型與眨眼。內建圖另把尾巴與噴水切成獨立圖層、依告警狀態擺動（規格 §11）；
+自訂圖 URL 時關閉，系統開啟「減少動態效果」時停住。stage 邊長不到 128px、或 directions 圖載入失敗或幾何不合時，
 改掛 `DiagnosticAvatar`。它把契約的四個輸入（表情／講話／視線格／張口幅度）畫成儀表，
 刻意做得不像吉祥物，免得有人誤認成角色設計。降級的原因會顯示在 panel 上。
 兩張圖由 `src/avatar/spriteAssets.ts` 以 `import` 取 URL（SP-8.3），build 時以帶 hash 的檔名進 `dist/`。

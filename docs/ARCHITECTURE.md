@@ -151,6 +151,7 @@ Grafana（panel plugin 與 dashboard 同一個 document，不是 iframe）
 | `src/avatar/flap.ts` | 嘴型擺動驅動：一次 `onboundary` 換 N 次張合。**是擺動次數不是振幅**（ADR-004 決策 4），上限 5 來自 boundary 平均間隔的實測 |
 | `src/avatar/DiagnosticAvatar.ts` | 契約的第一個實作。**刻意不是吉祥物**，把四個輸入畫成儀表。現在是退路：stage < 128px 或 sprite 載入失敗時掛它 |
 | `src/avatar/spriteSheet.ts` | 18 格精靈圖的純計算層（格號、expr 優先序、嘴型幀、眨眼排程、尺寸）。零圖片 import、零 DOM |
+| `src/avatar/spriteParts.ts` | 尾巴與噴水的圖層順序、支點與各狀態動作（規格 §11）。零圖片 import、零 DOM |
 | `src/avatar/SpriteController.ts` | 契約的第二個實作（SP-8）。四層 div 疊合、眨眼與定速嘴型的時序、載入與四條降級 |
 | `src/avatar/spriteAssets.ts` | 只有兩行 png import，取內建 sheet 的 URL（SP-8.3）。**測試不得 import** |
 | `src/dom/dashboardPanels.ts` | 跨 panel DOM 能力偵測。本專案**唯一** unsupported 的部分 |

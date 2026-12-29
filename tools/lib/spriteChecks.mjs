@@ -3418,7 +3418,7 @@ export function checkFileSize(sizes, manifest) {
     out.push({
       id: 'SP-7.8/合計體積',
       severity: 'error',
-      message: `兩張合計 ${total} bytes，超過上限 ${budget.totalBytes}`,
+      message: `${Object.keys(sizes).join('＋')} 合計 ${total} bytes，超過上限 ${budget.totalBytes}`,
       measured: total,
       limit: budget.totalBytes,
     });

@@ -150,8 +150,19 @@
     "perSheetBytes": 921600,
     "totalBytes": 1258291
   },
+  "parts": {
+    "_source": "規格 §11。parts.png 由 tools/sprite-gen/whale-parts.py 從 directions.png 中性格切出；格號 = 由下而上的疊放順序。origins 是轉動／縮放支點（格內比例）；zones 是允許與原圖不同的動作區（靜止合成在其外必須逐像素相同），不得碰到臉部視窗。",
+    "cells": ["body-stroke", "tail-stroke", "spout-stroke", "tail", "spout", "body"],
+    "origins": { "tail": [0.6640625, 0.84375], "spout": [0.4453125, 0.181640625] },
+    "zones": [
+      { "x0": 0.34, "x1": 0.58, "y0": 0.02, "y1": 0.275 },
+      { "x0": 0.605, "x1": 0.97, "y0": 0.685, "y1": 0.93 }
+    ],
+    "tolerance": 2
+  },
   "sha256": {
-    "_note": "兩張 PNG 的 sha256。腳本先比對再做像素檢查 —— 換圖而不更新 manifest 必須是紅的（SP-7.15）。",
+    "_note": "各張 PNG 的 sha256。腳本先比對再做像素檢查 —— 換圖而不更新 manifest 必須是紅的（SP-7.15）。",
+    "parts": "723f1cba1e657941f0699cf0659d7aa1c06dd797c056feec5db8d2e94aa63e22",
     "directions": "97d7816d10d497519bf4f7024cd8cf42f657037a38d88cffe968f830a8d0df62",
     "reactions": "00d976c691113c773bb02e065acf03c707afcf38afd61b4b72df95b218c373af"
   },

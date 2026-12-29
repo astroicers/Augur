@@ -607,6 +607,25 @@ test('side < 128 掛 DiagnosticAvatar、≥ 128 掛 SpriteController；跨過門
   }
 });
 
+test('部位動畫的接線：內建圖掛部位層；自訂精靈圖 URL → 不掛（尾巴與噴水關閉）', async () => {
+  mockedFetch.mockResolvedValue([]);
+  const restoreImage = installFakeImage();
+  try {
+    const view = render(<MascotPanel {...props({})} />);
+    const stage = view.getByTestId('mascot-stage');
+    const tail = () => stage.querySelector<HTMLElement>('[data-layer="tail"]');
+    await waitFor(() => expect(tail()?.style.backgroundImage).toContain('sprite-sheet-stub.png'));
+
+    view.rerender(<MascotPanel {...props({ options: { reactionsImgUrl: 'my-r.png' } })} />);
+    await waitFor(() =>
+      expect(stage.querySelector<HTMLElement>('[data-layer="expr"]')?.style.backgroundImage).toContain('my-r.png')
+    );
+    expect(tail()).toBeNull();
+  } finally {
+    restoreImage();
+  }
+});
+
 test('B2-8 三條路徑：留空用內建圖；相對路徑原樣使用並標「自訂圖，對齊未驗證」；壞路徑走 onerror 退回 DiagnosticAvatar 並顯示原因', async () => {
   mockedFetch.mockResolvedValue([]);
   const restoreImage = installFakeImage();

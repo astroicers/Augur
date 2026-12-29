@@ -2566,5 +2566,134 @@ console.log('\n[7] SP-V.1 盲測的出題與計分');
   ok('題數與答案數不符時丟錯而非靜默計分', threw);
 }
 
+// ---------------------------------------------------------------------------
+console.log('\n[8] §11 會動的部位（parts.png）');
+// ---------------------------------------------------------------------------
+{
+  // 合成部位圖：身體 = directions 中性格挖掉「尾巴區」、尾巴 = 被挖掉的那塊；噴水與三張描邊是區內的小色塊。
+  const zones = [
+    { x0: 0.6, x1: 0.92, y0: 0.66, y1: 0.92 },
+    { x0: 0.1, x1: 0.4, y0: 0.04, y1: 0.2 },
+  ];
+  const partsMeta = {
+    cells: ['body-stroke', 'tail-stroke', 'spout-stroke', 'tail', 'spout', 'body'],
+    origins: { tail: [0.66, 0.84], spout: [0.25, 0.18] },
+    zones,
+    tolerance: 2,
+  };
+  const zonePx = zones.map((z) => C.windowRect(z, S));
+
+  const buildParts = () => {
+    const sheet = { width: SHEET, height: SHEET, data: new Uint8Array(SHEET * SHEET * 4) };
+    const master = C.cellView(base.directions, 4, buildManifest().sheet);
+    const [tz, sz] = zonePx;
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const inTail = x >= tz.x0 && x < tz.x1 && y >= tz.y0 && y < tz.y1;
+        put(sheet, inTail ? 3 : 5, x, y, master.px(x, y));
+      }
+    }
+    for (const [cell, z, dx] of [[0, tz, 4], [1, tz, 20], [2, sz, 4], [4, sz, 24]]) {
+      for (let y = z.y0 + 4; y < z.y0 + 14; y++) {
+        for (let x = z.x0 + dx; x < z.x0 + dx + 10; x++) {
+          put(sheet, cell, x, y, [0x6e, 0x76, 0x81, 255]);
+        }
+      }
+    }
+    return sheet;
+  };
+
+  const runParts = (name, { mutate, patch = {}, meta = partsMeta, file = true, key = true } = {}) => {
+    const dir = path.join(tmp, name);
+    const sheet = buildParts();
+    mutate?.(sheet);
+    const buf = encodePng(SHEET, SHEET, sheet.data);
+    const same = buildSheets();
+    const m = buildManifest();
+    // 九個視線格同一張臉（features.gaze = false）：部位只有一套身體。
+    const still = clone(same);
+    const centre = C.cellView(same.directions, 4, m.sheet);
+    for (let c = 0; c < CELL_COUNT; c++) {
+      for (let y = 0; y < S; y++) {
+        for (let x = 0; x < S; x++) {
+          put(still.directions, c, x, y, centre.px(x, y));
+        }
+      }
+    }
+    const manifestPatch = { features: { gaze: false }, ...patch };
+    if (key) {
+      manifestPatch.parts = meta;
+    }
+    const written = materialise(dir, still, manifestPatch);
+    if (file) {
+      fs.writeFileSync(path.join(dir, 'parts.png'), buf);
+    }
+    if (key) {
+      written.sha256.parts ??= crypto.createHash('sha256').update(buf).digest('hex');
+      fs.writeFileSync(path.join(dir, 'sprite-manifest.json'), JSON.stringify(written));
+    }
+    const lines = [];
+    let code;
+    try {
+      code = runCheck({ spriteDir: dir, outDir: path.join(tmp, 'o-' + name), log: (x) => lines.push(x) });
+    } catch (e) {
+      code = e instanceof ToolError ? 2 : -1;
+      lines.push(String(e.message));
+    }
+    return { code, out: lines.join('\n') };
+  };
+
+  const fill = (cell, x0, y0, rgba) => (sheet) => {
+    for (let y = y0; y < y0 + 8; y++) {
+      for (let x = x0; x < x0 + 8; x++) {
+        put(sheet, cell, x, y, rgba);
+      }
+    }
+  };
+  const red = [0xff, 0, 0, 255];
+  const expectRed = (label, r, id, code = 1) =>
+    ok(label, r.code === code && r.out.includes(id), `code=${r.code} out=${r.out.slice(-600)}`);
+
+  const green = runParts('parts-green');
+  ok('§11 合規部位圖 → exit 0', green.code === 0, green.out.slice(-800));
+
+  expectRed('臉窗裡的身體像素被改 → SP-11.3', runParts('parts-face', { mutate: fill(5, 250, 190, red) }), 'SP-11.3/靜止合成');
+  expectRed('動作區外的身體像素被改 → SP-11.3', runParts('parts-repaint', { mutate: fill(5, 40, 250, red) }), 'SP-11.3/靜止合成');
+  expectRed(
+    '動作區蓋到臉窗 → SP-11.4',
+    runParts('parts-zone-face', { meta: { ...partsMeta, zones: [...zones, { x0: 0.3, x1: 0.5, y0: 0.3, y1: 0.4 }] } }),
+    'SP-11.4/動作區蓋到臉'
+  );
+  expectRed('部位畫進透明帶 → SP-11.2', runParts('parts-margin', { mutate: fill(4, 2, 2, red) }), 'SP-11.2/透明帶');
+  expectRed('空格被畫了東西 → SP-11.1', runParts('parts-extra', { mutate: fill(7, 100, 100, red) }), 'SP-11.1/格內容');
+  expectRed(
+    '尾巴格是空的 → SP-11.1',
+    runParts('parts-empty', {
+      mutate: (sh) => {
+        for (let y = 0; y < S; y++) {
+          for (let x = 0; x < S; x++) {
+            put(sh, 3, x, y, [0, 0, 0, 0]);
+          }
+        }
+      },
+    }),
+    'SP-11.1/格內容'
+  );
+  expectRed('視線功能開著卻有部位圖 → SP-11.5', runParts('parts-gaze', { patch: { features: { gaze: true } } }), 'SP-11.5/視線');
+  expectRed(
+    '三張合計超過上限 → SP-7.8',
+    runParts('parts-budget', { patch: { budget: { perSheetBytes: 10_000_000, totalBytes: 1024 } } }),
+    'SP-7.8/合計體積'
+  );
+  expectRed('manifest 有 parts 而 parts.png 不在 → ToolError', runParts('parts-nofile', { file: false, patch: {} }), 'parts.png', 2);
+  expectRed('parts.png 在而 manifest 沒宣告 parts（刪鍵不得關掉檢查）', runParts('parts-nokey', { key: false }), 'parts.png', 2);
+  expectRed(
+    '換部位圖不更新 manifest → sha256',
+    runParts('parts-sha', { patch: { sha256: { directions: '0'.repeat(64), reactions: '0'.repeat(64), parts: '0'.repeat(64) } } }),
+    'sha256'
+  );
+  expectRed('tolerance 放到 200 → ToolError', runParts('parts-tol', { meta: { ...partsMeta, tolerance: 200 } }), 'parts.tolerance', 2);
+}
+
 console.log(`\n${passed} 通過 / ${failed} 失敗`);
 process.exit(failed === 0 ? 0 : 1);
